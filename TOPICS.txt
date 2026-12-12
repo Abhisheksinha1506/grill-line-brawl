@@ -1,0 +1,8 @@
+action
+arcade
+arena-battler
+fast-food
+top-down
+browser-game
+html5-canvas
+javascript

@@ -1,0 +1,2 @@
+body{margin:0;background:#000;display:flex;justify-content:center;align-items:center;min-height:100vh}
+canvas{background:#1a120b;border:2px solid #ffb300;image-rendering:pixelated;max-width:98vw}
