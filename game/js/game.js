@@ -1,21 +1,12 @@
 'use strict';
-// Grill Line Brawl — browser shell. Canvas fills the window.
+// Grill Line Brawl — browser shell.
 (function () {
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
+  canvas.width = RENDER.VW; canvas.height = RENDER.VH;
   const s = SIM.create();
   const keys = {};
   let last = 0;
-
-  function fit() {
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  fit();
-  addEventListener('resize', fit);
-
   addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
     if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)) e.preventDefault();
@@ -37,7 +28,7 @@
         fire: keys[' '] || keys['z'] || keys['j'],
       }, dt);
     }
-    RENDER.draw(ctx, s, canvas.clientWidth, canvas.clientHeight);
+    RENDER.draw(ctx, s, RENDER.VW, RENDER.VH);
   }
   requestAnimationFrame(frame);
 })();

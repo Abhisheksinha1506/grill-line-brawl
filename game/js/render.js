@@ -1,436 +1,286 @@
 'use strict';
-// Grill Line Brawl — canvas renderer.
-// Kitchen backdrop, scaled fryer arena, food-enemy sprites, chef,
-// particles, lighting, styled HUD. Responsive: arena fits the window.
+// Grill Line Brawl — canvas renderer. Reads the simulation and draws it.
 const RENDER = (() => {
-  const VW = 800, VH = 620; // reference size for text/HUD scaling
+  const VW = 800, VH = 620, TAU = FX.TAU;
+  const OX = (VW - DATA.arena.w) / 2, OY = (VH - DATA.arena.h) / 2 + 14; // arena corner on the stage
+  const DINER = "'Arial Rounded MT Bold','Cooper Black','Trebuchet MS',sans-serif";
+  const LINE = '#2a1512';
 
-  // ---------- kitchen backdrop (cached per size bucket) ----------
-  const bgCache = new Map();
-  function makeBg(w, h) {
-    const key = `${w}x${h}`;
-    if (bgCache.has(key)) return bgCache.get(key);
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    const c = cv.getContext('2d');
-    const rng = FX.rng(4242);
-    // wall: dark kitchen tiles
-    const g = c.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#241610'); g.addColorStop(0.6, '#1c110a'); g.addColorStop(1, '#120b06');
-    c.fillStyle = g; c.fillRect(0, 0, w, h);
-    // subway tile band
-    const th = h * 0.42;
-    c.fillStyle = '#2e1d10'; c.fillRect(0, 0, w, th);
-    c.strokeStyle = 'rgba(255,179,0,0.07)'; c.lineWidth = 1;
-    const ts = Math.max(28, w / 26);
-    for (let y = 0; y < th; y += ts) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-    for (let y = 0; y < th; y += ts) for (let x = ((y / ts) | 0) % 2 * ts / 2; x < w; x += ts) { c.beginPath(); c.moveTo(x, y); c.lineTo(x, Math.min(y + ts, th)); c.stroke(); }
-    // hanging lamps
-    for (const lx of [w * 0.22, w * 0.5, w * 0.78]) {
-      c.strokeStyle = '#0c0705'; c.lineWidth = 3;
-      c.beginPath(); c.moveTo(lx, 0); c.lineTo(lx, h * 0.10); c.stroke();
-      const lg = c.createRadialGradient(lx, h * 0.13, 4, lx, h * 0.13, h * 0.35);
-      lg.addColorStop(0, 'rgba(255,200,90,0.5)'); lg.addColorStop(1, 'rgba(255,200,90,0)');
-      c.fillStyle = lg;
-      c.beginPath(); c.moveTo(lx - 26, h * 0.10); c.lineTo(lx + 26, h * 0.10); c.lineTo(lx + 12, h * 0.22); c.lineTo(lx - 12, h * 0.22); c.closePath(); c.fill();
-      c.fillStyle = '#ffb300';
-      c.beginPath(); c.moveTo(lx - 26, h * 0.10); c.lineTo(lx + 26, h * 0.10); c.lineTo(lx + 12, h * 0.22); c.lineTo(lx - 12, h * 0.22); c.closePath(); c.fill();
-      c.fillStyle = '#ffe9a0'; c.beginPath(); c.arc(lx, h * 0.20, 4, 0, 7); c.fill();
+  let prev = null, shake = 0, stains = [], swing = 0, lastCd = 0;
+
+  // ---------- kitchen ----------
+  function floor(g, w, h, v) {
+    const ax = OX - v.x, ay = OY - v.y, aw = DATA.arena.w, ah = DATA.arena.h;
+    // wall tiles around the room
+    g.fillStyle = '#5c2a26'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 22) for (let x = -(y / 22 % 2) * 22; x < w; x += 44) {
+      const q = FX.rnd(x * 3 + y); FX.box(g, x + 1, y + 1, 42, 20, 3); g.fillStyle = `rgb(${142 + q * 20},${62 + q * 12},${52 + q * 10})`; g.fill();
+      g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(x + 4, y + 3, 34, 3);
     }
-    // counter strip at bottom
-    c.fillStyle = '#3a2415'; c.fillRect(0, h * 0.86, w, h * 0.14);
-    c.fillStyle = '#2a180d'; c.fillRect(0, h * 0.86, w, 6);
-    // grill grate hints
-    c.strokeStyle = 'rgba(0,0,0,0.35)';
-    for (let x = 0; x < w; x += 46) { c.beginPath(); c.moveTo(x, h * 0.88); c.lineTo(x, h); c.stroke(); }
-    // faint steam wisps baked in
-    c.strokeStyle = 'rgba(255,255,255,0.05)'; c.lineWidth = 8; c.lineCap = 'round';
-    for (let i = 0; i < 8; i++) {
-      const sx = rng() * w, sy = h * (0.15 + rng() * 0.3);
-      c.beginPath(); c.moveTo(sx, sy);
-      c.bezierCurveTo(sx + 14, sy - 30, sx - 14, sy - 60, sx + 6, sy - 90); c.stroke();
+    // checkered floor
+    g.save(); FX.box(g, ax, ay, aw, ah, 10); g.clip();
+    for (let y = 0; y < ah; y += 40) for (let x = 0; x < aw; x += 40) {
+      const dark = (x / 40 + y / 40) % 2, q = FX.rnd(x + y * 7) * 10;
+      g.fillStyle = dark ? `rgb(${176 + q},${66 + q},${52 + q})` : `rgb(${240 - q},${224 - q},${194 - q})`; g.fillRect(ax + x, ay + y, 40, 40);
+      g.fillStyle = 'rgba(255,255,255,.14)'; FX.poly(g, [ax + x + 3, ay + y + 3, ax + x + 26, ay + y + 3, ax + x + 3, ay + y + 26]); g.fill();
+      g.strokeStyle = 'rgba(70,24,18,.4)'; g.lineWidth = 1.5; g.strokeRect(ax + x, ay + y, 40, 40);
     }
-    bgCache.set(key, cv);
-    if (bgCache.size > 8) bgCache.delete(bgCache.keys().next().value);
-    return cv;
+    for (let i = 0; i < 26; i++) { const x = ax + FX.rnd(i) * aw, y = ay + FX.rnd(i + 40) * ah; g.fillStyle = 'rgba(80,36,14,.1)'; FX.disc(g, x, y, 12 + FX.rnd(i + 9) * 34, 8 + FX.rnd(i + 5) * 18); g.fill(); }
+    for (const [x, y] of [[190, 260], [570, 260]]) { // drains
+      FX.disc(g, ax + x, ay + y, 17); g.fillStyle = '#6e6a70'; g.fill(); g.strokeStyle = '#3c383e'; g.lineWidth = 3; g.stroke();
+      for (let i = -2; i < 3; i++) { g.beginPath(); g.moveTo(ax + x + i * 5, ay + y - 9); g.lineTo(ax + x + i * 5, ay + y + 9); g.stroke(); }
+    }
+    const inner = FX.fade(g, 0, ay, 0, ay + 46, ['rgba(40,10,8,.55)', 'rgba(40,10,8,0)']); g.fillStyle = inner; g.fillRect(ax, ay, aw, 46);
+    g.fillStyle = FX.fade(g, ax, 0, ax + 28, 0, ['rgba(40,10,8,.4)', 'rgba(40,10,8,0)']); g.fillRect(ax, ay, 28, ah);
+    g.fillStyle = FX.fade(g, ax + aw - 28, 0, ax + aw, 0, ['rgba(40,10,8,0)', 'rgba(40,10,8,.4)']); g.fillRect(ax + aw - 28, ay, 28, ah);
+    g.restore();
+    counters(g, w, h, ax, ay, aw, ah);
   }
 
-  // ---------- decor particles (screen space) ----------
-  let decor = [];
-  let T = 0;
-  function stepDecor(s, vw, vh, dt) {
-    if (FX.motion() && Math.random() < 0.25) {
-      decor.push({ x: Math.random() * vw, y: vh + 8, vx: (Math.random() - 0.5) * 12, vy: -(18 + Math.random() * 26),
-        life: 5 + Math.random() * 3, ttl: 6, r: 6 + Math.random() * 14, color: '#e8e0d0', kind: 'smoke', drag: 0.995, grav: -4, alpha: 0.05 });
+  function steel(g, x, y, w, h) {
+    FX.box(g, x, y, w, h, 6); FX.ink(g, FX.fade(g, 0, y, 0, y + h, ['#e4e8ee', '#9aa2ae', '#c4cad4']), 2.5, LINE);
+    g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(x + 6, y + 4, w - 12, 3);
+  }
+  function counters(g, w, h, ax, ay, aw, ah) {
+    // a metal rail frames the room, with stations behind it where the window leaves space
+    g.strokeStyle = LINE; g.lineWidth = 15; FX.box(g, ax - 4, ay - 4, aw + 8, ah + 8, 13); g.stroke();
+    g.strokeStyle = '#b8bec8'; g.lineWidth = 10; g.stroke(); g.strokeStyle = '#f4f6fa'; g.lineWidth = 2.5; FX.box(g, ax - 6, ay - 6, aw + 12, ah + 12, 14); g.stroke();
+    const side = ax - 26;
+    if (side > 60) for (const s of [0, 1]) {
+      const x = s ? ax + aw + 18 : ax - 18 - Math.min(side, 120), cw = Math.min(side, 120);
+      for (let i = 0; i < 4; i++) {
+        const y = ay + 10 + i * 128; steel(g, x, y, cw, 116);
+        const cx = x + cw / 2, cy = y + 58;
+        if ((i + s) % 4 === 0) for (const d of [-26, 26]) { FX.disc(g, cx, cy + d, 22); FX.ink(g, '#2c282e', 2, LINE); for (let k = 1; k < 4; k++) { FX.disc(g, cx, cy + d, k * 6); g.strokeStyle = k === 3 ? '#ff6a2a' : '#ffae4a'; g.lineWidth = 2.6; g.stroke(); } }
+        else if ((i + s) % 4 === 1) { FX.box(g, cx - 32, cy - 40, 64, 80, 6); FX.ink(g, '#c98a4e', 2, LINE); for (let k = 0; k < 5; k++) { FX.disc(g, cx - 12 + (k % 2) * 24, cy - 26 + k * 13, 9); FX.ink(g, '#e8402e', 1.6, LINE); FX.disc(g, cx - 12 + (k % 2) * 24, cy - 26 + k * 13, 5); g.fillStyle = '#ff9a7a'; g.fill(); } }
+        else if ((i + s) % 4 === 2) { FX.box(g, cx - 34, cy - 42, 68, 84, 5); FX.ink(g, '#39343a', 2, LINE); for (let k = 0; k < 8; k++) { g.strokeStyle = '#6c6670'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 30, cy - 36 + k * 10); g.lineTo(cx + 30, cy - 36 + k * 10); g.stroke(); } for (const [dx, dy] of [[-15, -20], [15, -16], [-12, 16], [16, 20]]) { FX.disc(g, cx + dx, cy + dy, 13); FX.ink(g, '#7a3c22', 2, LINE); FX.disc(g, cx + dx - 3, cy + dy - 3, 6); g.fillStyle = 'rgba(255,190,120,.25)'; g.fill(); } }
+        else { for (let k = 0; k < 4; k++) { FX.disc(g, cx, cy - 32 + k * 21, 24, 14); FX.ink(g, '#f8f4ea', 1.8, LINE); FX.disc(g, cx, cy - 32 + k * 21, 15, 8); g.strokeStyle = '#d04a3a'; g.lineWidth = 2; g.stroke(); } }
+      }
     }
-    // ember glints near arena bottom
-    if (FX.motion() && Math.random() < 0.3) {
-      const aw = DATA.arena.w, ah = DATA.arena.h;
-      const sc = Math.min((vw - 40) / aw, (vh - 140) / ah);
-      decor.push({ x: vw / 2 - aw * sc / 2 + Math.random() * aw * sc, y: vh / 2 - ah * sc / 2 + ah * sc - Math.random() * 30,
-        vx: (Math.random() - 0.5) * 20, vy: -(10 + Math.random() * 30), life: 1.4, ttl: 1.4, r: 1.5 + Math.random() * 2,
-        color: Math.random() < 0.5 ? '#ffb300' : '#ff7043', kind: 'dot', grav: -30, drag: 0.98 });
-    }
-    FX.stepParts(decor, dt);
-    decor = decor.filter(d => d.life > 0 && d.y > -40);
   }
 
-  // ---------- arena ----------
-  function arenaRect(vw, vh) {
-    const aw = DATA.arena.w, ah = DATA.arena.h;
-    const sc = Math.min((vw - 48) / aw, (vh - 150) / ah);
-    return { sc, ox: (vw - aw * sc) / 2, oy: (vh - ah * sc) / 2 + 24, aw: aw * sc, ah: ah * sc };
+  // ---------- food fighters ----------
+  // Each is drawn standing on y = 0, about 34 units tall, looking towards `look` (-1..1).
+  function eyes(ctx, x, y, gap, look, size, mood) {
+    for (const d of [-1, 1]) {
+      FX.disc(ctx, x + d * gap + look * 1.5, y, size, size * 1.15); FX.ink(ctx, '#fff', 1.2, LINE);
+      FX.disc(ctx, x + d * gap + look * (1.5 + size * 0.4), y + size * 0.2, size * 0.48); ctx.fillStyle = '#1c0d0a'; ctx.fill();
+      ctx.strokeStyle = LINE; ctx.lineWidth = size * 0.5; ctx.beginPath(); ctx.moveTo(x + d * (gap + size * 1.1) + look, y - size * 1.7); ctx.lineTo(x + d * (gap - size * 0.8) + look, y - size * (mood || 0.75)); ctx.stroke();
+    }
+  }
+  function grin(ctx, x, y, w, h) {
+    ctx.beginPath(); ctx.moveTo(x - w, y); ctx.quadraticCurveTo(x, y - h * 0.4, x + w, y); ctx.quadraticCurveTo(x, y + h * 2, x - w, y); ctx.closePath(); FX.ink(ctx, '#4a0f14', 1.2, LINE);
+    ctx.fillStyle = '#fff'; for (let i = -1; i < 2; i++) { FX.poly(ctx, [x + i * w * 0.5 - 1.8, y - h * 0.05, x + i * w * 0.5, y + h * 0.5, x + i * w * 0.5 + 1.8, y - h * 0.05]); ctx.fill(); }
+  }
+  function limbs(ctx, step, hip, color, shoe, armY, reach) {
+    for (const d of [-1, 1]) {
+      const lift = Math.max(0, Math.sin(step + (d > 0 ? 0 : Math.PI))) * 4;
+      for (const [c, w] of [[LINE, 5.4], [color, 3]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(d * hip, -9); ctx.lineTo(d * hip, -2 - lift); ctx.stroke(); }
+      FX.disc(ctx, d * (hip + 1), -1.6 - lift, 4.8, 3); FX.ink(ctx, shoe, 1.2, LINE);
+      const sw = Math.sin(step + d) * 3;
+      for (const [c, w] of [[LINE, 5]].concat([[color, 2.8]])) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(d * reach * 0.7, armY); ctx.quadraticCurveTo(d * reach * 1.2, armY + 4, d * reach * 1.3, armY - 5 + sw); ctx.stroke(); }
+      FX.disc(ctx, d * reach * 1.3, armY - 6 + sw, 3.3); FX.ink(ctx, '#fff', 1.2, LINE);
+    }
   }
 
-  function drawArena(ctx, s, R) {
-    const aw = DATA.arena.w, ah = DATA.arena.h;
-    ctx.save();
-    ctx.translate(R.ox, R.oy); ctx.scale(R.sc, R.sc);
-    if (s.shake > 0) ctx.translate((Math.random() - 0.5) * s.shake * 30, (Math.random() - 0.5) * s.shake * 30);
+  const FOOD = {
+    fry(ctx, t, look, c) {
+      limbs(ctx, t * 11, 5, '#e8a82a', '#c22c24', -16, 10);
+      for (let i = 0; i < 6; i++) { const x = -8 + i * 3.2, h = 12 + (i * 7 % 5) * 2, sw = Math.sin(t * 8 + i) * 0.06; ctx.save(); ctx.translate(x, -20); ctx.rotate(sw + (i - 2.5) * 0.05); FX.box(ctx, -2.2, -h, 4.4, h + 4, 1); FX.ink(ctx, c(i % 2 ? '#ffd84e' : '#f8bc30'), 1.2, LINE); ctx.restore(); }
+      FX.poly(ctx, [-11, -25, 11, -25, 8.5, -6, -8.5, -6]); FX.ink(ctx, c('#e2382c'), 1.7, LINE);
+      ctx.save(); ctx.clip(); ctx.fillStyle = c('#fff2d8'); ctx.fillRect(-4, -26, 3, 22); ctx.fillRect(3, -26, 3, 22); ctx.restore();
+      eyes(ctx, 0, -18, 4, look, 3.1); grin(ctx, look, -11.5, 4.2, 3);
+    },
+    pickle(ctx, t, look, c) {
+      limbs(ctx, t * 9, 5, '#5c9632', '#3a5a1e', -17, 11);
+      ctx.beginPath(); ctx.moveTo(-10, -12); ctx.bezierCurveTo(-13, -44, 13, -46, 10.5, -12); ctx.bezierCurveTo(9, -3, -8, -3, -10, -12); ctx.closePath(); FX.ink(ctx, c(FX.fade(ctx, -10, 0, 10, 0, ['#b2dc58', '#4e8c2c'])), 1.8, LINE);
+      ctx.fillStyle = c('rgba(40,90,20,.55)'); for (const [x, y] of [[-6, -31], [5, -34], [7, -13], [-7, -11], [0, -38], [8, -24]]) { FX.disc(ctx, x, y, 1.7, 1.4); ctx.fill(); }
+      ctx.strokeStyle = 'rgba(255,255,220,.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-7, -18); ctx.quadraticCurveTo(-9, -28, -5, -34); ctx.stroke();
+      eyes(ctx, 0, -24, 4.2, look, 3.4); grin(ctx, look, -15, 5, 3.4);
+    },
+    nugget(ctx, t, look, c) {
+      limbs(ctx, t * 13, 5, '#b87434', '#6c3c1c', -14, 11);
+      ctx.beginPath(); ctx.moveTo(-12, -13); ctx.bezierCurveTo(-15, -25, -9, -31, -2, -28); ctx.bezierCurveTo(6, -34, 15, -27, 12, -17); ctx.bezierCurveTo(15, -7, 6, -3, -1, -5); ctx.bezierCurveTo(-8, -2, -13, -6, -12, -13); ctx.closePath(); FX.ink(ctx, c(FX.fade(ctx, 0, -30, 0, -4, ['#f6c060', '#b06a26'])), 1.8, LINE);
+      for (let i = 0; i < 16; i++) { ctx.fillStyle = c(i % 2 ? 'rgba(255,236,170,.8)' : 'rgba(110,50,14,.5)'); FX.disc(ctx, -9 + FX.rnd(i) * 18, -26 + FX.rnd(i + 7) * 19, 1); ctx.fill(); }
+      FX.box(ctx, -12.5, -25, 25, 5, 1.5); FX.ink(ctx, c('#d22c2c'), 1.2, LINE); FX.poly(ctx, [-12, -23, -21, -27 + Math.sin(t * 12) * 2, -19, -19]); FX.ink(ctx, c('#d22c2c'), 1.2, LINE);
+      eyes(ctx, 0, -16.5, 4.4, look, 3.2); grin(ctx, look, -10, 4.4, 2.8);
+    },
+    shake(ctx, t, look, c) {
+      limbs(ctx, t * 7, 6, '#f0b4d4', '#8a3c78', -18, 13);
+      ctx.save(); ctx.translate(5, -38); ctx.rotate(0.25); FX.box(ctx, -2, -14, 4, 18, 1.5); FX.ink(ctx, c('#fff'), 1.2, LINE); ctx.fillStyle = c('#e83a4a'); for (let i = 0; i < 3; i++) ctx.fillRect(-2, -12 + i * 6, 4, 2.6); ctx.restore();
+      ctx.beginPath(); ctx.moveTo(-13, -33); ctx.bezierCurveTo(-16, -43, -4, -42, -4, -42); ctx.bezierCurveTo(-1, -51, 8, -46, 7, -41); ctx.bezierCurveTo(16, -43, 16, -33, 13, -33); ctx.closePath(); FX.ink(ctx, c('#fff6ec'), 1.6, LINE);
+      FX.disc(ctx, -2, -47, 3.6); FX.ink(ctx, c('#e8283a'), 1.3, LINE);
+      FX.poly(ctx, [-13, -33, 13, -33, 9.5, -5, -9.5, -5]); FX.ink(ctx, c(FX.fade(ctx, -12, 0, 12, 0, ['#ffc2e0', '#d66cb0'])), 1.8, LINE);
+      ctx.fillStyle = c('rgba(255,255,255,.5)'); FX.poly(ctx, [-10, -31, -6, -31, -5, -8, -7.5, -8]); ctx.fill(); ctx.beginPath(); ctx.moveTo(-13, -33); for (let i = 0; i < 5; i++) ctx.quadraticCurveTo(-10.4 + i * 5.2, -24 - (i % 2) * 5, -7.8 + i * 5.2, -33); ctx.fillStyle = c('#fff6ec'); ctx.fill();
+      eyes(ctx, 0, -20, 4.8, look, 3.7); grin(ctx, look, -11.5, 5, 3.2);
+    },
+    boss(ctx, t, look, c) {
+      limbs(ctx, t * 6, 11, '#d88a3a', '#3a2420', -24, 27);
+      FX.box(ctx, -25, -18, 50, 13, 6); FX.ink(ctx, c(FX.fade(ctx, 0, -18, 0, -5, ['#e8a24c', '#a8602a'])), 2, LINE);
+      ctx.beginPath(); ctx.moveTo(-28, -19); for (let i = 0; i <= 8; i++) ctx.quadraticCurveTo(-28 + i * 7 - 3.5, -13 - (i % 2) * 5, -28 + i * 7, -19); ctx.lineTo(28, -24); ctx.lineTo(-28, -24); ctx.closePath(); FX.ink(ctx, c('#74c03c'), 1.6, LINE);
+      FX.box(ctx, -27, -31, 54, 10, 5); FX.ink(ctx, c('#6c3018'), 2, LINE);
+      FX.poly(ctx, [-27, -32, 27, -32, 20, -25, 10, -31, 0, -22, -10, -31, -20, -25]); FX.ink(ctx, c('#ffc832'), 1.5, LINE);
+      FX.box(ctx, -25, -37, 50, 6, 3); FX.ink(ctx, c('#e23a2c'), 1.5, LINE);
+      ctx.beginPath(); ctx.moveTo(-27, -36); ctx.bezierCurveTo(-28, -70, 28, -70, 27, -36); ctx.closePath(); FX.ink(ctx, c(FX.fade(ctx, 0, -62, 0, -36, ['#ffcb74', '#c8782e'])), 2.2, LINE);
+      ctx.fillStyle = c('#fff0c8'); for (const [x, y] of [[-15, -52], [-5, -59], [8, -58], [17, -51], [1, -54]]) { ctx.save(); ctx.translate(x, y); ctx.rotate(x * 0.05); FX.disc(ctx, 0, 0, 2.5, 1.4); ctx.fill(); ctx.restore(); }
+      FX.box(ctx, -15, -71, 30, 10, 2); FX.ink(ctx, c('#fff'), 1.8, LINE); ctx.beginPath(); for (const [x, y, r] of [[-11, -77, 8], [0, -82, 10], [11, -77, 8]]) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); } ctx.strokeStyle = LINE; ctx.lineWidth = 3.6; ctx.stroke(); ctx.fillStyle = c('#fff'); ctx.fill(); ctx.fillRect(-13, -78, 26, 11);
+      eyes(ctx, 0, -46, 9, look, 6, 0.6); grin(ctx, look * 2, -30, 13, 7);
+    },
+  };
 
-    // floor: dark grease metal with scuffs
-    const fg = ctx.createLinearGradient(0, 0, 0, ah);
-    fg.addColorStop(0, '#33241a'); fg.addColorStop(1, '#241811');
-    ctx.fillStyle = fg; ctx.fillRect(0, 0, aw, ah);
-    // tile seams
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 2;
-    for (let y = 40; y < ah; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(aw, y); ctx.stroke(); }
-    for (let x = 40; x < aw; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, ah); ctx.stroke(); }
-    // grease stains (deterministic)
-    const rng = FX.rng(77);
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
-    for (let i = 0; i < 14; i++) {
-      ctx.beginPath(); ctx.ellipse(rng() * aw, rng() * ah, 20 + rng() * 40, 10 + rng() * 22, rng() * 3, 0, 7); ctx.fill();
+  function enemy(ctx, e, p, t) {
+    const x = OX + e.x, y = OY + e.y, hop = Math.abs(Math.sin(t * 6 + e.wob)) * (e.type === 'boss' ? 2 : 3.4), k = { fry: 1.08, pickle: 1.05, nugget: 1.12, shake: 1.05, boss: 1.12 }[e.type];
+    FX.shadow(ctx, x, y + e.radius * 0.7, e.radius * 1.05, e.radius * 0.36, 0.36);
+    if (e.type === 'boss') FX.glow(ctx, x, y - 20, 90, '#ff4020', 0.35 + Math.sin(t * 5) * 0.1);
+    ctx.save(); ctx.translate(x, y + e.radius * 0.7 - hop); const hit = Math.max(0, e.hitT) / 0.15;
+    ctx.scale(k * (1 + hit * 0.22), k * (1 - hit * 0.2)); ctx.rotate(Math.sin(t * 6 + e.wob) * 0.06);
+    FOOD[e.type](ctx, t + e.wob, FX.clamp((p.x - e.x) / 80, -1, 1), e.hitT > 0.04 ? () => '#fff' : q => q); ctx.restore();
+    if (e.hp < e.maxHp && e.type !== 'boss') FX.bar(ctx, x - 17, y - e.radius * 2.4 - 18, 34, 7, e.hp / e.maxHp, ['#ffd070', '#e8502c']);
+  }
+
+  // ---------- chef ----------
+  function spatula(ctx) {
+    for (const [c, w] of [[LINE, 6], ['#8a4a28', 3.6]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(11, 0); ctx.stroke(); }
+    for (const [c, w] of [[LINE, 4.4], ['#d4dae4', 2.2]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(22, 0); ctx.stroke(); }
+    FX.box(ctx, 21, -8.5, 18, 17, 3); FX.ink(ctx, FX.fade(ctx, 21, -8, 39, 8, ['#ffffff', '#9aa6b8']), 1.8, LINE); ctx.fillStyle = LINE; for (const y of [-4.5, 0, 4.5]) { FX.box(ctx, 25, y - 1, 10, 2, 1); ctx.fill(); }
+  }
+  /** Chef standing on y = 0. `walk` is the stride phase, `face` the facing angle, `sw` swing progress 1..0. */
+  function chef(ctx, t, walk, moving, face, sw) {
+    const look = Math.cos(face), back = Math.sin(face) < -0.5, dir = look < -0.2 ? -1 : 1, bob = moving ? Math.abs(Math.sin(walk)) * 2 : Math.sin(t * 3) * 0.6;
+    const arm = () => {
+      ctx.save(); ctx.translate(dir * 8, -19 - bob); const a = face + (sw > 0 ? FX.lerp(1.25, -1.25, sw) : 0.35 * dir) ; ctx.rotate(a);
+      for (const [c, w] of [[LINE, 8], ['#fff', 5.4]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(8, 0); ctx.stroke(); }
+      FX.disc(ctx, 10, 0, 3.8); FX.ink(ctx, '#f2bd92', 1.3, LINE); ctx.translate(10, 0); spatula(ctx); ctx.restore();
+    };
+    if (back) arm();
+    for (const d of [-1, 1]) { const l = moving ? Math.max(0, Math.sin(walk + (d > 0 ? 0 : Math.PI))) * 5 : 0; FX.box(ctx, d * 5 - 3.5, -12, 7, 11 - l, 2); FX.ink(ctx, '#39456a', 1.4, LINE); FX.disc(ctx, d * 5 + look, -1.5 - l, 5.6, 3.4); FX.ink(ctx, '#2a2226', 1.3, LINE); }
+    ctx.save(); ctx.translate(0, -bob);
+    FX.box(ctx, -11, -27, 22, 19, 7); FX.ink(ctx, FX.fade(ctx, -11, 0, 11, 0, ['#ffffff', '#d4d9e6']), 1.8, LINE);
+    if (!back) {
+      FX.poly(ctx, [-7 + look * 2, -18, 7 + look * 2, -18, 9 + look, -7, -9 + look, -7]); FX.ink(ctx, '#e23e30', 1.3, LINE); ctx.fillStyle = '#ffe9c8'; FX.disc(ctx, look * 2, -12, 2.6); ctx.fill();
+      ctx.fillStyle = '#3a4468'; for (const y of [-23, -20]) for (const d of [-3, 3]) { FX.disc(ctx, d + look * 2, y, 1); ctx.fill(); }
     }
-    // fryer border: riveted steel frame
-    ctx.fillStyle = '#4a4038'; ctx.fillRect(-14, -14, aw + 28, ah + 28);
-    ctx.fillStyle = '#5d5348'; ctx.fillRect(-14, -14, aw + 28, 10); ctx.fillRect(-14, ah + 4, aw + 28, 10);
-    ctx.fillRect(-14, -14, 10, ah + 28); ctx.fillRect(aw + 4, -14, 10, ah + 28);
-    ctx.fillStyle = '#2e2822'; ctx.fillRect(-4, -4, aw + 8, ah + 8);
-    // rivets
-    ctx.fillStyle = '#8a8078';
-    for (let x = 10; x < aw; x += 60) { ctx.beginPath(); ctx.arc(x, -9, 3, 0, 7); ctx.fill(); ctx.beginPath(); ctx.arc(x, ah + 9, 3, 0, 7); ctx.fill(); }
-    for (let y = 10; y < ah; y += 60) { ctx.beginPath(); ctx.arc(-9, y, 3, 0, 7); ctx.fill(); ctx.beginPath(); ctx.arc(aw + 9, y, 3, 0, 7); ctx.fill(); }
-    // hazard stripe inner edge
-    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, aw, ah); ctx.clip();
-    ctx.strokeStyle = 'rgba(255,179,0,0.5)'; ctx.lineWidth = 3;
-    ctx.strokeRect(3, 3, aw - 6, ah - 6);
-    ctx.restore();
-
-    // pickups
-    for (const pk of s.pickups) {
-      const blink = pk.t < 3 && ((pk.t * 6) | 0) % 2 === 0;
-      if (blink) continue;
-      const bob = Math.sin(s.time * 4 + pk.x) * 2;
-      ctx.save(); ctx.translate(pk.x, pk.y + bob);
-      FX.glow(ctx, 0, 0, 26, pk.color, 0.5);
-      drawPickupIcon(ctx, pk);
-      ctx.restore();
+    ctx.save(); ctx.translate(-dir * 10, -20); ctx.rotate(dir * (0.4 + (moving ? Math.sin(walk) * 0.5 : 0))); FX.box(ctx, -2.8, 0, 5.6, 10, 2.8); FX.ink(ctx, '#f0f2f8', 1.4, LINE); FX.disc(ctx, 0, 11, 3.2); FX.ink(ctx, '#f2bd92', 1.2, LINE); ctx.restore();
+    FX.box(ctx, -6, -30, 12, 5, 2); FX.ink(ctx, '#e23e30', 1.3, LINE);
+    FX.disc(ctx, 0, -36, 9.6, 8.8); FX.ink(ctx, '#f6c79c', 1.8, LINE);
+    if (!back) {
+      for (const d of [-1, 1]) { FX.disc(ctx, d * 3.6 + look * 3, -37.5, 1.4, 2); ctx.fillStyle = '#20120e'; ctx.fill(); ctx.strokeStyle = '#4a2818'; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.moveTo(d * 5.6 + look * 3, -42); ctx.lineTo(d * 2 + look * 3, -40.6); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(look * 3, -33.6); ctx.quadraticCurveTo(look * 3 - 4, -36, look * 3 - 8.5, -31); ctx.quadraticCurveTo(look * 3 - 3, -29, look * 3, -32); ctx.quadraticCurveTo(look * 3 + 3, -29, look * 3 + 8.5, -31); ctx.quadraticCurveTo(look * 3 + 4, -36, look * 3, -33.6); ctx.closePath(); FX.ink(ctx, '#5a3018', 1, LINE); FX.disc(ctx, look * 4, -35, 2.3, 1.9); FX.ink(ctx, '#e89a72', 0.9, LINE);
     }
+    ctx.beginPath(); for (const [x, y, r] of [[-7, -51, 6.4], [0, -55, 7.8], [7, -51, 6.4]]) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); } ctx.strokeStyle = LINE; ctx.lineWidth = 3.4; ctx.stroke();
+    FX.box(ctx, -9, -50, 18, 8.5, 2); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fill(); ctx.beginPath(); for (const [x, y, r] of [[-7, -51, 6.4], [0, -55, 7.8], [7, -51, 6.4]]) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); } ctx.fill();
+    ctx.strokeStyle = '#c4cad8'; ctx.lineWidth = 1.3; for (const x of [-4, 0, 4]) { ctx.beginPath(); ctx.moveTo(x, -49); ctx.lineTo(x, -44); ctx.stroke(); } ctx.restore();
+    if (!back) arm();
+  }
 
-    // enemies
+  function pickupArt(ctx, pk) {
+    if (pk.effect === 'heal') { ctx.save(); ctx.translate(0, 14); ctx.scale(0.85, 0.85); for (let i = 0; i < 5; i++) { FX.box(ctx, -8 + i * 3.4, -30 - (i % 2) * 4, 3.6, 16, 1); FX.ink(ctx, '#ffd84e', 1.1, LINE); } FX.poly(ctx, [-11, -23, 11, -23, 8, -5, -8, -5]); FX.ink(ctx, '#e2382c', 1.6, LINE); ctx.restore(); }
+    else if (pk.effect === 'speed') { FX.poly(ctx, [-7, -6, 7, -6, 5, 11, -5, 11]); FX.ink(ctx, '#f49acb', 1.5, LINE); FX.disc(ctx, 0, -7, 8, 5); FX.ink(ctx, '#fff6ec', 1.4, LINE); FX.disc(ctx, 0, -12, 2.6); FX.ink(ctx, '#e8283a', 1.1, LINE); }
+    else if (pk.effect === 'dmg') { FX.box(ctx, -6.5, -11, 13, 22, 3); FX.ink(ctx, FX.fade(ctx, -6, 0, 6, 0, ['#8fe4ff', '#2a8ad0']), 1.6, LINE); FX.poly(ctx, [1, -7, -4, 2, 0, 2, -1, 8, 4, -1, 0, -1]); ctx.fillStyle = '#fff36a'; ctx.fill(); }
+    else if (pk.effect === 'maxhp') { FX.box(ctx, -11, 3, 22, 6, 3); FX.ink(ctx, '#d88e40', 1.4, LINE); FX.box(ctx, -12, -1, 24, 5, 2.4); FX.ink(ctx, '#6c3018', 1.4, LINE); FX.box(ctx, -12, -3.6, 24, 3.6, 1.6); FX.ink(ctx, '#74c03c', 1.1, LINE); ctx.beginPath(); ctx.moveTo(-11, -3); ctx.bezierCurveTo(-11, -15, 11, -15, 11, -3); ctx.closePath(); FX.ink(ctx, '#f2b257', 1.5, LINE); }
+    else if (pk.effect === 'armor') { for (const [c, w] of [[LINE, 8.6], ['#f2b050', 5.6], ['#ffe0a0', 1.6]]) { ctx.strokeStyle = c; ctx.lineWidth = w; FX.disc(ctx, 0, 0, 8.4); ctx.stroke(); } }
+    else { FX.disc(ctx, 0, 0, 10.5); FX.ink(ctx, '#5c9a30', 1.6, LINE); FX.disc(ctx, 0, 0, 7.4); ctx.fillStyle = '#cdea8a'; ctx.fill(); ctx.fillStyle = '#86b84a'; for (let i = 0; i < 5; i++) { FX.disc(ctx, Math.cos(i * 1.26) * 4, Math.sin(i * 1.26) * 4, 1.3); ctx.fill(); } }
+  }
+
+  // ---------- events seen by comparing frames ----------
+  function react(s) {
     const p = s.player;
-    for (const e of s.enemies) drawEnemy(ctx, s, e, p);
-
-    // player
-    if (p.alive) drawChef(ctx, s, p);
-
-    // sim particles
-    for (const pt of s.particles) {
-      ctx.globalAlpha = Math.min(1, pt.t * 2);
-      ctx.fillStyle = pt.color;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, 7); ctx.fill();
-      ctx.globalAlpha = 1;
+    if (!prev || prev.p !== p) { prev = { p, list: [], picks: [], hp: p.hp }; stains = []; FX.clear(); shake = 0; lastCd = 0; swing = 0; }
+    const now = new Set(s.enemies);
+    for (const e of prev.list) if (!now.has(e)) {
+      const x = OX + e.x, y = OY + e.y, big = e.type === 'boss' ? 2.6 : 1;
+      stains.push({ x, y: y + 6, r: e.radius * 1.5, c: e.color, seed: e.wob * 50, t: 9 });
+      FX.burst(14 * big, 210, { kind: 'chunk', x, y, life: 0.65, size: 3.4 * big, color: e.color, drag: 3 });
+      FX.burst(7 * big, 60, { kind: 'smoke', x, y, life: 0.6, size: 8 * big, grow: 24, color: '#fff2dc', alpha: 0.4 });
+      FX.emit({ kind: 'ring', x, y, life: 0.3, size: 9, grow: 170 * big, color: '#fff0c0' });
+      FX.emit({ kind: 'text', str: '+' + e.score, x, y: y - 26, vx: 0, vy: -50, life: 0.9, size: 18 + big * 2, color: '#ffe27a' });
     }
-    // attack swoosh
-    if (p.alive && p.atkCd > DATA.player.attackCd - 0.16) drawSwoosh(ctx, p);
-    ctx.restore();
+    for (const e of s.enemies) if (e.hitT > 0.13 && !FX.mem(e).hit) { FX.mem(e).hit = true; FX.burst(7, 220, { kind: 'spark', x: OX + e.x, y: OY + e.y - 8, life: 0.25, size: 3, color: '#fff4c0' }); } else if (e.hitT <= 0) FX.mem(e).hit = false;
+    for (const pk of prev.picks) if (!s.pickups.includes(pk) && pk.t > 0.1) FX.burst(16, 150, { kind: 'spark', x: OX + pk.x, y: OY + pk.y, life: 0.5, size: 3, color: pk.color });
+    if (p.atkCd > lastCd) swing = 1; lastCd = p.atkCd; swing = Math.max(0, swing - FX.view.dt / 0.2);
+    if (p.hp < prev.hp) shake = 9;
+    prev.list = s.enemies.slice(); prev.picks = s.pickups.slice(); prev.hp = p.hp;
   }
 
-  function drawPickupIcon(ctx, pk) {
-    ctx.save();
-    if (pk.name === 'Fries') {
-      ctx.fillStyle = '#d84315';
-      ctx.beginPath(); ctx.moveTo(-9, -4); ctx.lineTo(9, -4); ctx.lineTo(6, 9); ctx.lineTo(-6, 9); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#a03010'; ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.fillStyle = '#ffd54f';
-      for (let i = -2; i <= 2; i++) { ctx.fillRect(i * 3 - 1.4, -12, 2.8, 10); }
-    } else if (pk.name === 'Shake') {
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(8, -8); ctx.lineTo(5, 10); ctx.lineTo(-5, 10); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = pk.color; ctx.globalAlpha = 0.55; ctx.fill(); ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#b060d0'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.strokeStyle = '#ff8a65'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(3, -14); ctx.lineTo(6, -4); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -9, 3, 0, 7); ctx.fill();
-    } else if (pk.name === 'Soda') {
-      ctx.fillStyle = '#4fc3f7';
-      ctx.beginPath(); ctx.moveTo(-7, -6); ctx.lineTo(7, -6); ctx.lineTo(5, 10); ctx.lineTo(-5, 10); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#2a7ab0'; ctx.lineWidth = 1.6; ctx.stroke();
-      ctx.fillStyle = '#e1f5fe'; ctx.fillRect(-7, -6, 14, 4);
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-3, -12); ctx.quadraticCurveTo(0, -16, 3, -12); ctx.stroke();
-    } else if (pk.name === 'Burger') {
-      ctx.fillStyle = '#8d5a2b'; ctx.beginPath(); ctx.ellipse(0, -4, 10, 5, 0, Math.PI, 0); ctx.fill();
-      ctx.fillStyle = '#7cb342'; ctx.fillRect(-9, -5, 18, 3);
-      ctx.fillStyle = '#d7a86e'; ctx.fillRect(-8, 0, 16, 4);
-      ctx.fillStyle = '#5d3a1a'; ctx.fillRect(-8, 5, 16, 3);
-      ctx.fillStyle = '#8d5a2b'; ctx.beginPath(); ctx.ellipse(0, 9, 9, 4, 0, 0, Math.PI); ctx.fill();
-    } else if (pk.name === 'Onion') {
-      ctx.fillStyle = '#ff8a65';
-      ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#e06a45'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, 7); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, 7); ctx.stroke();
-      ctx.fillStyle = '#4a7a3a'; ctx.fillRect(-1.5, -12, 3, 4);
-    } else { // Pickle
-      ctx.fillStyle = '#558b2f';
-      ctx.beginPath(); ctx.ellipse(0, 0, 11, 6, 0.4, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#33691e'; ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.fillStyle = '#9ccc65';
-      ctx.beginPath(); ctx.ellipse(-2, -1, 4, 1.6, 0.4, 0, 7); ctx.fill();
-    }
-    ctx.restore();
-  }
+  function kitchen(ctx, v) { ctx.drawImage(FX.layer('kitchen', v.w, v.h, (g, w, h) => floor(g, w, h, v)), v.x, v.y, v.w, v.h); }
 
-  function drawEnemy(ctx, s, e, p) {
-    ctx.save(); ctx.translate(e.x, e.y);
-    const wob = Math.sin(s.time * 6 + e.wob) * 0.06;
-    const flash = e.hitT > 0;
-    ctx.rotate(wob);
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath(); ctx.ellipse(0, e.radius * 0.8, e.radius * 0.9, e.radius * 0.35, 0, 0, 7); ctx.fill();
-    const body = flash ? '#ffffff' : e.color;
-    const dark = flash ? '#ffffff' : FX.shade(e.color, -0.35);
-    if (e.type === 'fry') {
-      // fry carton
-      ctx.fillStyle = body;
-      ctx.beginPath(); ctx.moveTo(-e.radius, e.radius * 0.5); ctx.lineTo(e.radius, e.radius * 0.5); ctx.lineTo(0, -e.radius * 1.1); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = flash ? '#fff' : '#ffd54f';
-      for (let i = -2; i <= 2; i++) { ctx.save(); ctx.translate(i * 4, -e.radius * 0.9); ctx.rotate(i * 0.12); ctx.fillRect(-2, -8, 4, 10); ctx.restore(); }
-    } else if (e.type === 'pickle') {
-      ctx.fillStyle = body;
-      ctx.beginPath(); ctx.ellipse(0, 0, e.radius, e.radius * 0.75, 0.3, 0, 7); ctx.fill();
-      ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = flash ? '#fff' : '#aed581';
-      ctx.beginPath(); ctx.ellipse(-3, -2, e.radius * 0.4, e.radius * 0.25, 0.3, 0, 7); ctx.fill();
-      // angry eyes
-      ctx.fillStyle = '#1a2a10';
-      const la = Math.atan2(p ? p.y - e.y : 0, p ? p.x - e.x : 1);
-      ctx.beginPath(); ctx.arc(Math.cos(la) * 3 - 3, Math.sin(la) * 3 - 2, 2, 0, 7); ctx.fill();
-      ctx.beginPath(); ctx.arc(Math.cos(la) * 3 + 4, Math.sin(la) * 3 - 2, 2, 0, 7); ctx.fill();
-    } else if (e.type === 'nugget') {
-      ctx.fillStyle = body;
-      ctx.beginPath(); ctx.ellipse(0, 0, e.radius * 1.1, e.radius * 0.8, 0, 0, 7); ctx.fill();
-      ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = flash ? '#fff' : '#ffe0b2';
-      ctx.beginPath(); ctx.ellipse(-3, -3, e.radius * 0.45, e.radius * 0.3, -0.4, 0, 7); ctx.fill();
-      // crumbs
-      ctx.fillStyle = dark;
-      ctx.beginPath(); ctx.arc(e.radius * 0.5, -e.radius * 0.4, 2, 0, 7); ctx.fill();
-      ctx.beginPath(); ctx.arc(-e.radius * 0.6, e.radius * 0.3, 1.6, 0, 7); ctx.fill();
-      ctx.fillStyle = '#3a2410';
-      ctx.beginPath(); ctx.arc(-4, -4, 2, 0, 7); ctx.fill();
-      ctx.beginPath(); ctx.arc(4, -4, 2, 0, 7); ctx.fill();
-    } else if (e.type === 'shake') {
-      ctx.fillStyle = flash ? '#fff' : 'rgba(255,255,255,0.9)';
-      ctx.beginPath(); ctx.moveTo(-e.radius * 0.8, -e.radius * 0.7); ctx.lineTo(e.radius * 0.8, -e.radius * 0.7); ctx.lineTo(e.radius * 0.55, e.radius); ctx.lineTo(-e.radius * 0.55, e.radius); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = body; ctx.globalAlpha = 0.6; ctx.fill(); ctx.globalAlpha = 1;
-      ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.stroke();
-      ctx.strokeStyle = '#ff8a65'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(e.radius * 0.3, -e.radius * 1.3); ctx.lineTo(e.radius * 0.5, -e.radius * 0.5); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -e.radius * 0.8, e.radius * 0.3, 0, 7); ctx.fill();
-    } else { // boss: Head Chef
-      const r = e.radius;
-      // body: big apron blob
-      ctx.fillStyle = body;
-      ctx.beginPath(); ctx.ellipse(0, 2, r, r * 0.85, 0, 0, 7); ctx.fill();
-      ctx.strokeStyle = dark; ctx.lineWidth = 3; ctx.stroke();
-      // toque
-      ctx.fillStyle = flash ? '#fff' : '#f5f5f5';
-      ctx.beginPath(); ctx.ellipse(0, -r * 0.75, r * 0.55, r * 0.3, 0, Math.PI, 0); ctx.fill();
-      ctx.fillRect(-r * 0.3, -r * 0.95, r * 0.6, r * 0.22);
-      // face
-      ctx.fillStyle = '#f0c8a0'; ctx.beginPath(); ctx.arc(0, -r * 0.25, r * 0.4, 0, 7); ctx.fill();
-      ctx.fillStyle = '#3a2410';
-      ctx.beginPath(); ctx.arc(-r * 0.15, -r * 0.3, 2.4, 0, 7); ctx.fill();
-      ctx.beginPath(); ctx.arc(r * 0.15, -r * 0.3, 2.4, 0, 7); ctx.fill();
-      // angry brows
-      ctx.strokeStyle = '#3a2410'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(-r * 0.3, -r * 0.45); ctx.lineTo(-r * 0.05, -r * 0.38); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(r * 0.3, -r * 0.45); ctx.lineTo(r * 0.05, -r * 0.38); ctx.stroke();
-      // cleaver arm
-      const aa = Math.atan2(p ? p.y - e.y : 0, p ? p.x - e.x : 0);
-      ctx.save(); ctx.rotate(aa);
-      ctx.strokeStyle = '#f0c8a0'; ctx.lineWidth = 6; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(r * 0.6, 0); ctx.lineTo(r * 1.15, 0); ctx.stroke();
-      ctx.fillStyle = '#b0bec5';
-      ctx.fillRect(r * 1.1, -8, 14, 16);
-      ctx.restore();
+  function world(ctx, v, s) {
+    const p = s.player, m = FX.mem(p), moved = m.x !== undefined && Math.hypot(p.x - m.x, p.y - m.y) > 0.2; m.x = p.x; m.y = p.y;
+    react(s);
+    shake = Math.max(s.shake > 0 ? s.shake * 22 : 0, shake - v.dt * 26);
+    ctx.save(); if (!v.calm && shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    kitchen(ctx, v);
+    for (const st of stains) { st.t -= v.dt; ctx.globalAlpha = FX.clamp(st.t / 4, 0, 0.62); ctx.fillStyle = st.c; FX.disc(ctx, st.x, st.y, st.r, st.r * 0.62); ctx.fill(); for (let i = 0; i < 7; i++) { const a = i * 0.9 + st.seed, q = st.r * (1.05 + FX.rnd(i + st.seed) * 0.5); FX.disc(ctx, st.x + Math.cos(a) * q, st.y + Math.sin(a) * q * 0.62, 2 + FX.rnd(i + st.seed) * 4); ctx.fill(); } } ctx.globalAlpha = 1; stains = stains.filter(q => q.t > 0);
+    for (const pk of s.pickups) {
+      if (pk.t < 3 && ((pk.t * 6) | 0) % 2 === 0) continue;
+      const x = OX + pk.x, y = OY + pk.y - 4 + Math.sin(v.t * 4 + pk.x) * 3; FX.shadow(ctx, x, OY + pk.y + 12, 11, 4, 0.35); FX.glow(ctx, x, y, 34, pk.color, 0.75);
+      ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2; FX.disc(ctx, x, OY + pk.y + 10, 16 + Math.sin(v.t * 5) * 2, 6); ctx.stroke(); ctx.save(); ctx.translate(x, y); ctx.scale(1.15, 1.15); pickupArt(ctx, pk); ctx.restore();
     }
-    ctx.restore();
-    // boss hp bar (screen-space above boss)
-    if (e.type === 'boss') {
-      const bw = 60;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(e.x - bw / 2, e.y - e.radius - 18, bw, 7);
-      ctx.fillStyle = '#ef5350'; ctx.fillRect(e.x - bw / 2, e.y - e.radius - 18, bw * Math.max(0, e.hp / e.maxHp), 7);
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(e.x - bw / 2, e.y - e.radius - 18, bw, 7);
-    }
-  }
-
-  function drawChef(ctx, s, p) {
-    ctx.save(); ctx.translate(p.x, p.y);
-    if (p.hurtT > 0 && ((p.hurtT * 14) | 0) % 2 === 0) ctx.globalAlpha = 0.45;
-    const r = DATA.player.radius;
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath(); ctx.ellipse(0, r * 0.85, r * 0.9, r * 0.35, 0, 0, 7); ctx.fill();
-    const wob = Math.sin(s.time * 5) * 0.04;
-    ctx.rotate(wob);
-    // body: chef coat
-    ctx.fillStyle = '#eceff1';
-    ctx.beginPath(); ctx.arc(0, 2, r, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#9aa5ad'; ctx.lineWidth = 2; ctx.stroke();
-    // apron strap
-    ctx.strokeStyle = '#cfd8dc'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(-r * 0.4, -r * 0.6); ctx.lineTo(-r * 0.15, r * 0.4); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(r * 0.4, -r * 0.6); ctx.lineTo(r * 0.15, r * 0.4); ctx.stroke();
-    // toque
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.ellipse(0, -r * 0.75, r * 0.5, r * 0.28, 0, Math.PI, 0); ctx.fill();
-    ctx.fillRect(-r * 0.28, -r * 0.95, r * 0.56, r * 0.2);
-    // face
-    ctx.fillStyle = '#f0c8a0'; ctx.beginPath(); ctx.arc(0, -r * 0.1, r * 0.42, 0, 7); ctx.fill();
-    // mustache
-    ctx.fillStyle = '#5d4037';
-    ctx.beginPath(); ctx.ellipse(-3, 0, 4, 2, 0.2, 0, 7); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(3, 0, 4, 2, -0.2, 0, 7); ctx.fill();
-    // eyes look toward facing
-    const fa = p.face;
-    ctx.fillStyle = '#263238';
-    ctx.beginPath(); ctx.arc(Math.cos(fa) * 4 - 4, Math.sin(fa) * 3 - 4, 2, 0, 7); ctx.fill();
-    ctx.beginPath(); ctx.arc(Math.cos(fa) * 4 + 4, Math.sin(fa) * 3 - 4, 2, 0, 7); ctx.fill();
-    // spatula arm toward facing
-    const swinging = p.atkCd > DATA.player.attackCd - 0.16;
-    const ang = swinging ? fa - 1.1 + (DATA.player.attackCd - p.atkCd) * 9 : fa;
-    ctx.save(); ctx.rotate(ang);
-    ctx.strokeStyle = '#eceff1'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(r * 0.5, 0); ctx.lineTo(r * 1.25, 0); ctx.stroke();
-    ctx.strokeStyle = '#8d6e63'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(r * 1.2, 0); ctx.lineTo(r * 1.7, 0); ctx.stroke();
-    ctx.fillStyle = '#b0bec5';
-    ctx.save(); ctx.translate(r * 1.75, 0); ctx.rotate(0.3);
-    ctx.fillRect(-2, -7, 9, 14);
-    ctx.restore();
-    ctx.restore();
-    // status rings
-    if (p.armor > 0) { ctx.strokeStyle = '#7cb342'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(0, 0, r + 5, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
-    if (p.speedMul > 1) { ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r + 8, 0, 7); ctx.stroke(); }
-    if (p.dmgMul > 1) { ctx.strokeStyle = '#ff8a65'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r + 11, 0, 7); ctx.stroke(); }
-    ctx.restore();
-  }
-
-  function drawSwoosh(ctx, p) {
-    const t = (DATA.player.attackCd - p.atkCd) / 0.16; // 0..1
-    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.face);
-    ctx.globalAlpha = (1 - t) * 0.7;
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5 * (1 - t) + 1; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(0, 0, DATA.player.attackRange * 0.8, -0.9 + t * 1.4, 0.2 + t * 1.4); ctx.stroke();
-    ctx.restore(); ctx.globalAlpha = 1;
+    const cast = s.enemies.map(e => ({ y: e.y, draw: () => enemy(ctx, e, p, v.t) }));
+    if (p.alive) cast.push({ y: p.y, draw: () => {
+      const x = OX + p.x, y = OY + p.y; m.walk = (m.walk || 0) + (moved ? v.dt * 13 * p.speedMul : 0);
+      FX.shadow(ctx, x, y + 10, 16, 6, 0.4);
+      const aura = p.dmgMul > 1 ? '#ff6a2a' : p.speedMul > 1 ? '#5ad0ff' : p.armor > 0 ? '#ffd24a' : null; if (aura) FX.glow(ctx, x, y - 14, 52, aura, 0.75 + Math.sin(v.t * 8) * 0.15);
+      if (p.speedMul > 1 && moved && !v.calm) FX.emit({ kind: 'smoke', x, y, vx: 0, vy: 0, life: 0.25, size: 9, color: '#9ae4ff', alpha: 0.35 });
+      if (swing > 0) { // swipe shows the real reach of the spatula
+        ctx.save(); ctx.translate(x, y - 6); ctx.rotate(p.face); ctx.globalAlpha = swing; const r = DATA.player.attackRange + 6, a = DATA.player.attackArc;
+        ctx.beginPath(); ctx.arc(0, 0, r, -a, a); ctx.arc(-9, 0, r * 0.72, a * 0.9, -a * 0.9, true); ctx.closePath(); ctx.fillStyle = 'rgba(255,246,210,.85)'; ctx.fill(); ctx.restore();
+      }
+      ctx.globalAlpha = p.hurtT > 0 && ((p.hurtT * 14) | 0) % 2 === 0 ? 0.4 : 1; ctx.save(); ctx.translate(x, y + 10); chef(ctx, v.t, m.walk, moved, p.face, swing); ctx.restore(); ctx.globalAlpha = 1;
+      if (p.armor > 0) { ctx.strokeStyle = 'rgba(255,210,90,.9)'; ctx.lineWidth = 4; FX.disc(ctx, x, y - 14, 30); ctx.stroke(); }
+    } });
+    cast.sort((a, b) => a.y - b.y).forEach(c => c.draw());
+    for (const pt of s.particles) { ctx.globalAlpha = Math.min(1, pt.t * 2); ctx.fillStyle = pt.color; FX.disc(ctx, OX + pt.x, OY + pt.y, pt.r); ctx.fill(); } ctx.globalAlpha = 1;
+    FX.particles(ctx);
+    if (!v.calm && Math.random() < v.dt * 5) FX.emit({ kind: 'smoke', x: v.x + Math.random() * v.w, y: OY + (Math.random() < 0.5 ? -8 : DATA.arena.h + 12), vx: 6, vy: -26, life: 2.4, size: 9, grow: 15, color: '#fff', alpha: 0.12 });
+    ctx.restore(); FX.vignette(ctx, 0.5, '#1c0606');
+    if (p.hp / p.maxHp < 0.3 && p.alive) FX.vignette(ctx, 0.45 + Math.sin(v.t * 6) * 0.15, '#d01c1c');
   }
 
   // ---------- screens ----------
-  function drawTitle(ctx, s, vw, vh) {
-    const bg = makeBg(vw, vh);
-    ctx.drawImage(bg, 0, 0, vw, vh);
-    // grill flame glow center-bottom
-    FX.glow(ctx, vw / 2, vh * 0.78, Math.min(vw, vh) * 0.4, '#ff6a00', 0.30);
-    // chef silhouette with spatula
-    ctx.save(); ctx.translate(vw / 2, vh * 0.66); ctx.scale(vh / 620, vh / 620);
-    ctx.fillStyle = 'rgba(20,12,6,0.85)';
-    ctx.beginPath(); ctx.arc(0, -30, 34, 0, 7); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(0, -88, 22, 12, 0, Math.PI, 0); ctx.fill();
-    ctx.fillRect(-16, -102, 32, 16);
-    ctx.strokeStyle = 'rgba(20,12,6,0.85)'; ctx.lineWidth = 10; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(24, -10); ctx.lineTo(70, -55); ctx.stroke();
-    ctx.fillStyle = 'rgba(20,12,6,0.85)';
-    ctx.save(); ctx.translate(74, -58); ctx.rotate(0.5); ctx.fillRect(-3, -10, 26, 20); ctx.restore();
-    // little food enemies orbiting
-    const t = T;
-    for (let i = 0; i < 5; i++) {
-      const a = t * 0.7 + i * 1.256;
-      const fx = Math.cos(a) * 150, fy = Math.sin(a) * 46 - 30;
-      ctx.fillStyle = ['#ffb300', '#7cb342', '#d7a86e', '#ce93d8', '#ff8a65'][i];
-      ctx.globalAlpha = 0.5;
-      ctx.beginPath(); ctx.arc(fx, fy, 12 + (i % 3) * 3, 0, 7); ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
-    // title text in device px
-    const u = Math.min(vw / VW, vh / VH);
-    FX.text(ctx, 'GRILL LINE BRAWL', vw / 2, vh * 0.20, Math.max(26, 64 * u), '#ffb300', { bold: true, stroke: true, strokeColor: 'rgba(0,0,0,0.7)' });
-    FX.text(ctx, 'The fast food fights back', vw / 2, vh * 0.27, Math.max(13, 20 * u), '#d7a86e', { stroke: true, strokeColor: 'rgba(0,0,0,0.7)' });
-    FX.text(ctx, 'one spatula against the whole menu', vw / 2, vh * 0.315, Math.max(11, 15 * u), '#9a8a70', {});
-    FX.text(ctx, 'WASD / ARROWS — move      SPACE / Z — attack      ENTER — start', vw / 2, vh * 0.82, Math.max(11, 15 * u), '#e8dcc8', { stroke: true, strokeColor: 'rgba(0,0,0,0.7)' });
-    FX.text(ctx, 'survive 6 waves · grab dropped pickups · M — reduce motion', vw / 2, vh * 0.87, Math.max(10, 13 * u), '#8a7a60', {});
-    if (s.score) FX.text(ctx, `high score: ${s.score}`, vw / 2, vh * 0.92, Math.max(11, 14 * u), '#ffd54f', {});
-    FX.vignette(ctx, vw, vh, 0.4);
+  const say = (ctx, str, x, y, o) => FX.text(ctx, str, x, y, Object.assign({ font: DINER, line: LINE, width: 5 }, o));
+
+  function hud(ctx, v, s) {
+    const p = s.player, L = v.x + 18, R = v.x + v.w - 18, T = v.y + 10, B = v.y + v.h;
+    FX.box(ctx, L - 4, T, 238, 34, 17); FX.ink(ctx, 'rgba(48,18,16,.88)', 2, 'rgba(255,220,160,.5)');
+    FX.bar(ctx, L + 34, T + 8, 188, 18, p.hp / p.maxHp, p.hp / p.maxHp > 0.3 ? ['#b8ec6a', '#4a9c34'] : ['#ff9a80', '#d8301c']); say(ctx, p.hp + ' / ' + p.maxHp, L + 128, T + 17.5, { size: 12, width: 3 });
+    ctx.save(); ctx.beginPath(); ctx.rect(L - 6, T - 8, 44, 41); ctx.clip(); ctx.translate(L + 13, T + 49); ctx.scale(0.68, 0.68); chef(ctx, 0, 0, false, Math.PI / 2 - 0.4, 0); ctx.restore();
+    say(ctx, 'Wave ' + (s.wave + 1) + ' of ' + DATA.waves.length, VW / 2, T + 18, { size: 22, color: '#fff0c8' });
+    say(ctx, String(s.score), R, T + 18, { size: 28, align: 'right', color: '#ffd24a' });
+    const buffs = []; if (p.speedMul > 1) buffs.push(['Speed', p.speedT, 8, '#f49acb']); if (p.dmgMul > 1) buffs.push(['Power', p.dmgT, 8, '#5ac0ff']); if (p.armor > 0) buffs.push(['Armor', p.armorT, 6, '#ffc24a']);
+    buffs.forEach((b, i) => { FX.bar(ctx, L, T + 44 + i * 22, 110, 15, b[1] / b[2], ['#fff', b[3]]); say(ctx, b[0], L + 55, T + 52 + i * 22, { size: 11, width: 3 }); });
+    const boss = s.enemies.find(e => e.type === 'boss'); if (boss) { FX.bar(ctx, VW / 2 - 170, B - 32, 340, 18, boss.hp / boss.maxHp, ['#ffb060', '#d8301c']); say(ctx, 'Head Chef', VW / 2, B - 23, { size: 14, width: 3 }); }
+    if (s.msgT > 0 && s.phase === 'play') say(ctx, s.msg, VW / 2, B - (boss ? 54 : 24), { size: 22, color: '#ffe27a', fit: 700 });
+    if (s.phase === 'inter') { ctx.save(); ctx.translate(VW / 2, VH / 2); const k = 1 + Math.max(0, s.interT - 1.7) * 2; ctx.scale(k, k); ctx.rotate(-0.04); say(ctx, 'Wave clear!', 0, 0, { size: 66, color: '#ffd24a', width: 14 }); ctx.restore(); }
   }
 
-  function drawEnd(ctx, s, vw, vh) {
-    const bg = makeBg(vw, vh);
-    ctx.drawImage(bg, 0, 0, vw, vh);
-    FX.darkness(ctx, vw, vh, 0.72);
-    const u = Math.min(vw / VW, vh / VH);
-    const win = s.phase === 'win';
-    FX.text(ctx, win ? 'KITCHEN CONQUERED!' : 'GAME OVER', vw / 2, vh * 0.42, Math.max(26, 46 * u), win ? '#ffd54f' : '#ef5350', { bold: true, stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
-    FX.text(ctx, `SCORE ${s.score} — reached wave ${s.wave + 1}`, vw / 2, vh * 0.52, Math.max(14, 20 * u), '#fff', { stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
-    FX.text(ctx, 'ENTER — back to title', vw / 2, vh * 0.60, Math.max(12, 16 * u), '#ffd54f', { stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
+  function title(ctx, v, s) {
+    const t = v.t; kitchen(ctx, v); ctx.fillStyle = 'rgba(40,10,6,.42)'; ctx.fillRect(v.x, v.y, v.w, v.h);
+    const gy = VH * 0.79; FX.glow(ctx, VW / 2, gy - 60, 380, '#ff8a30', 0.7);
+    const cast = [['fry', -285, 2.2, 1], ['pickle', -200, 2.3, 1], ['nugget', 212, 2.2, -1], ['shake', 300, 2.2, -1]];
+    ctx.save(); ctx.translate(VW / 2 + 74, gy - 22); ctx.scale(2.1, 2.1); FOOD.boss(ctx, t * 0.4, -1, q => q); ctx.restore();
+    for (const [k, x, z, l] of cast) { const hop = Math.abs(Math.sin(t * 3 + x)) * 9; FX.shadow(ctx, VW / 2 + x, gy + 2, 32, 9, 0.4); ctx.save(); ctx.translate(VW / 2 + x, gy - hop); ctx.scale(z, z); FOOD[k](ctx, t * 0.6 + x, l, q => q); ctx.restore(); }
+    FX.shadow(ctx, VW / 2 - 62, gy + 8, 44, 12, 0.5); ctx.save(); ctx.translate(VW / 2 - 62, gy + 8); ctx.scale(2.7, 2.7); chef(ctx, t, 0, false, -0.15 + Math.sin(t) * 0.1, 0); ctx.restore();
+    if (!v.calm && Math.random() < v.dt * 22) FX.emit({ kind: 'spark', x: v.x + Math.random() * v.w, y: v.y + v.h, vx: 10, vy: -110 - Math.random() * 80, life: 2, size: 3, color: '#ffa040' }); FX.particles(ctx); FX.vignette(ctx, 0.6, '#1c0606');
+    ctx.save(); ctx.translate(VW / 2, 108); ctx.rotate(-0.03); say(ctx, 'GRILL LINE', 0, -36, { size: 88, color: FX.fade(ctx, 0, -76, 0, 0, ['#fff6c8', '#ffc22e']), width: 20, fit: 620 }); say(ctx, 'BRAWL', 0, 46, { size: 96, color: FX.fade(ctx, 0, 4, 0, 88, ['#ff9a5a', '#dc2a1c']), width: 20 }); ctx.restore();
+    say(ctx, 'The fast food fights back', VW / 2, 226, { size: 21, color: '#fff0d0' });
+    say(ctx, 'Press Enter to start', VW / 2, VH - 70, { size: 25, color: '#ffe27a' }); say(ctx, 'WASD or arrows to move   Space or Z to swing', VW / 2, VH - 38, { size: 14 });
+    if (s.score) say(ctx, 'Last score ' + s.score, VW / 2, VH - 14, { size: 13 });
   }
 
-  // ---------- HUD ----------
-  function drawHUD(ctx, s, vw, vh) {
-    const u = Math.min(vw / VW, vh / VH);
-    // top bar
-    FX.panel(ctx, 0, 0, vw, Math.max(44, 52 * u), { fill: 'rgba(12,8,4,0.82)', radius: 0 });
-    FX.text(ctx, `WAVE ${s.wave + 1}/${DATA.waves.length}`, 14, 20 * u + 8, Math.max(12, 16 * u), '#ffb300', { align: 'left', bold: true });
-    FX.text(ctx, `SCORE ${s.score}`, 14, 38 * u + 8, Math.max(11, 14 * u), '#e8dcc8', { align: 'left' });
-    // hp bar right
-    const p = s.player, bw = Math.min(220, vw * 0.3), bx = vw - bw - 14, by = 10 * u;
-    FX.text(ctx, 'HP', bx, by + 14 * u, Math.max(10, 12 * u), '#ef5350', { align: 'left', bold: true });
-    FX.bar(ctx, bx + 26 * u, by + 4 * u, bw - 30 * u, Math.max(8, 12 * u), p.hp / p.maxHp, { fg: '#ef5350', bg: 'rgba(0,0,0,0.55)' });
-    FX.text(ctx, `${p.hp}/${p.maxHp}`, bx + bw - 8 * u, by + 14 * u, Math.max(10, 12 * u), '#fff', { align: 'right' });
-    if (p.armor > 0) FX.text(ctx, `ARMOR x${p.armor}`, bx, by + 30 * u, Math.max(10, 12 * u), '#7cb342', { align: 'left' });
-    // toast
-    if (s.msgT > 0) {
-      const a = Math.min(1, s.msgT / 0.4);
-      FX.text(ctx, s.msg, vw / 2, vh - Math.max(18, 26 * u), Math.max(14, 20 * u), '#ffd54f', { bold: true, alpha: a, stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
-    }
-    if (s.phase === 'inter') {
-      FX.darkness(ctx, vw, vh, 0.45);
-      FX.text(ctx, 'WAVE CLEAR!', vw / 2, vh / 2, Math.max(26, 44 * u), '#ffd54f', { bold: true, stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
-      FX.text(ctx, `next: wave ${s.wave + 2}`, vw / 2, vh / 2 + 36 * u, Math.max(13, 18 * u), '#fff', { stroke: true, strokeColor: 'rgba(0,0,0,0.8)' });
-    }
+  function end(ctx, v, s) {
+    const win = s.phase === 'win', y = VH / 2 - 130; ctx.fillStyle = 'rgba(30,8,6,.62)'; ctx.fillRect(v.x, v.y, v.w, v.h);
+    // order ticket
+    ctx.save(); ctx.translate(VW / 2, y); ctx.rotate(-0.015); ctx.beginPath(); ctx.moveTo(-210, 0); ctx.lineTo(210, 0); ctx.lineTo(210, 270); for (let i = 0; i < 21; i++) ctx.lineTo(200 - i * 20, i % 2 ? 270 : 258); ctx.lineTo(-210, 270); ctx.closePath(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 30; ctx.fillStyle = '#fff6e2'; ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = win ? '#4a9c34' : '#d8301c'; ctx.fillRect(-210, 0, 420, 14); const row = (q, dy, o) => FX.text(ctx, q, 0, dy, Object.assign({ font: DINER, color: '#3a1a14', fit: 370 }, o));
+    row(win ? 'Kitchen conquered!' : 'Kitchen closed', 62, { size: 40, color: win ? '#2f7a22' : '#c8281a' }); row(String(s.score), 128, { size: 58 }); row('Reached wave ' + (s.wave + 1) + ' of ' + DATA.waves.length, 178, { size: 19 }); row('Enter for title', 222, { size: 20, color: '#a8502a' }); ctx.restore();
   }
 
-  // ---------- main ----------
-  function draw(ctx, s, vw, vh) {
-    vw = vw || VW; vh = vh || VH;
-    const dt = 1 / 60; T += dt;
-    stepDecor(s, vw, vh, dt);
-
-    if (s.phase === 'title') { drawTitle(ctx, s, vw, vh); return; }
-    if (s.phase === 'over' || s.phase === 'win') { drawEnd(ctx, s, vw, vh); return; }
-
-    const bg = makeBg(vw, vh);
-    ctx.drawImage(bg, 0, 0, vw, vh);
-    const R = arenaRect(vw, vh);
-    drawArena(ctx, s, R);
-    FX.drawParts(ctx, decor);
-    drawHUD(ctx, s, vw, vh);
-    FX.vignette(ctx, vw, vh, 0.35);
+  function draw(ctx, s) {
+    const v = FX.begin(ctx, VW, VH);
+    if (s.phase === 'title') { prev = null; title(ctx, v, s); return; }
+    world(ctx, v, s);
+    if (s.phase === 'over' || s.phase === 'win') end(ctx, v, s); else hud(ctx, v, s);
   }
-
   return { draw, VW, VH };
 })();
-if (typeof module !== 'undefined') module.exports = RENDER;
