@@ -8,8 +8,29 @@ Head chef against an army of angry fast food. Swing your spatula and survive six
 
 **Play it:** https://grill-line-brawl.vercel.app
 
-
 ![grill-line-brawl Architecture](docs/architecture.svg)
+
+<details>
+<summary>Technical Architecture &amp; Audit Flowchart (Mermaid)</summary>
+
+```mermaid
+flowchart TB
+    subgraph Entry["1. Entry & Interface (JavaScript/HTML)"]
+        UI["render.js, fx.js"]
+    end
+    subgraph Core["2. Audited Code Modules"]
+        Logic["floor, steel, counters, begin"]
+    end
+    subgraph Data["3. State, Assets & Integrations"]
+        Store["Local Runtime"]
+        Audit["[AUDIT] No CI/CD workflow (.github/workflows)"]
+    end
+    UI -->|"Invokes / Events"| Logic
+    Logic -->|"Reads / Writes"| Store
+    Logic -.->|"Audit Finding"| Audit
+```
+
+</details>
 
 ## Features
 
