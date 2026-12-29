@@ -8,6 +8,9 @@ Head chef against an army of angry fast food. Swing your spatula and survive six
 
 **Play it:** https://grill-line-brawl.vercel.app
 
+
+![grill-line-brawl Architecture](docs/architecture.svg)
+
 ## Features
 
 - Top-down arena combat on a checkerboard "grill" with fryer-wire borders.
